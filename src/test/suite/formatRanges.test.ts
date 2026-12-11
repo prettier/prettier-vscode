@@ -33,4 +33,21 @@ describe("Test format Document Ranges", () => {
 
     assert.equal(output, expected);
   });
+
+  it("formats a selection starting at the beginning of the document", async () => {
+    const doc = await vscode.workspace.openTextDocument({
+      content: "const  first=1;\nconst  second=2;\n",
+      language: "javascript",
+    });
+
+    const editor = await vscode.window.showTextDocument(doc);
+    editor.selection = new vscode.Selection(
+      new vscode.Position(0, 0),
+      doc.lineAt(0).range.end,
+    );
+
+    await vscode.commands.executeCommand("editor.action.formatSelection");
+
+    assert.strictEqual(doc.getText(), "const first = 1;\nconst  second=2;\n");
+  });
 });
