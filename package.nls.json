@@ -4,7 +4,7 @@
   "ext.config.arrowParens": "Include parentheses around a sole arrow function parameter.",
   "ext.config.bracketSpacing": "Controls the printing of spaces inside object literals.",
   "ext.config.configPath": "Path to the prettier configuration file.",
-  "ext.config.disableLanguages": "A list of languages IDs to disable this extension on.",
+  "ext.config.disableLanguages": "This setting has no effect. To choose a formatter for a language, set `editor.defaultFormatter` in that language’s VS Code settings.",
   "ext.config.disableLanguagesDeprecation": "This feature is no longer supported. Instead, configure VS Code [default formatters](https://github.com/prettier/prettier-vscode#default-formatter) or use .prettierignore.",
   "ext.config.documentSelectors": "A list of [glob patterns](https://code.visualstudio.com/api/references/vscode-api#GlobPattern) to register Prettier formatter.",
   "ext.config.endOfLine": "Specify the end of line used by prettier.",
