@@ -77,6 +77,10 @@ export async function activate(context: ExtensionContext) {
     editService,
     createConfigFileCommand,
     openOutputCommand,
+    commands.registerCommand(
+      "prettier.formatCurrentChange",
+      editService.formatCurrentChange,
+    ),
     forceFormatDocumentCommand,
     ...editService.registerDisposables(),
   );

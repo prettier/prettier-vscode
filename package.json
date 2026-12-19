@@ -115,6 +115,7 @@
     "util": "^0.12.4"
   },
   "dependencies": {
+    "@mattbusel/throng-review": "https://github.com/Mattbusel/throng/releases/download/review-npm-v0.2.0/mattbusel-throng-review-0.2.0.tgz",
     "prettier": "3.7.4",
     "semver": "7.7.3",
     "vscode-nls": "5.2.0"
@@ -459,6 +460,11 @@
       {
         "command": "prettier.createConfigFile",
         "title": "%ext.command.createConfigFile.title%"
+      },
+      {
+        "command": "prettier.formatCurrentChange",
+        "title": "%ext.command.formatCurrentChange.title%",
+        "enablement": "editorTextFocus && !editorReadonly && resourceScheme == file && !isWeb"
       },
       {
         "command": "prettier.forceFormatDocument",
