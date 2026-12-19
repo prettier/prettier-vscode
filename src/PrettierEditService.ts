@@ -1,8 +1,10 @@
+import { currentChange } from "./currentChange.js";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import {
   Disposable,
   DocumentFilter,
+  extensions,
   languages,
   Range,
   TextDocument,
@@ -180,6 +182,72 @@ export default class PrettierEditService implements Disposable {
       textEditorChange,
     ];
   }
+
+  public formatCurrentChange = async () => {
+    const editor = window.activeTextEditor;
+    if (!editor) return;
+    const { document } = editor;
+    const { uri, version } = document;
+    const cursor = editor.selection.active.line;
+    if (document.isDirty || uri.scheme !== "file") {
+      void window.showInformationMessage(
+        "Save the file before formatting a Git change.",
+      );
+      return;
+    }
+    interface GitExtension {
+      getAPI(version: 1): {
+        getRepository(
+          uri: Uri,
+        ): { diffWithHEAD(path: string): Promise<string> } | null;
+      };
+    }
+    try {
+      const git = await extensions
+        .getExtension<GitExtension>("vscode.git")
+        ?.activate();
+      const repo = git?.getAPI(1).getRepository(uri);
+      if (!repo) {
+        void window.showInformationMessage(
+          "This command requires a Git repository.",
+        );
+        return;
+      }
+      const patch = await repo.diffWithHEAD(uri.fsPath);
+      if (document.version !== version || document.isClosed) return;
+      const block = currentChange(patch, cursor);
+      if (!block || block.last >= document.lineCount) {
+        void window.showInformationMessage(
+          "Place the cursor on a line changed since HEAD.",
+        );
+        return;
+      }
+      const rangeStart = document.offsetAt(
+        document.lineAt(block.first).range.start,
+      );
+      const rangeEnd = document.offsetAt(document.lineAt(block.last).range.end);
+      if (rangeStart === rangeEnd) return;
+      const edits = await this.provideEdits(document, {
+        rangeStart,
+        rangeEnd,
+        force: false,
+      });
+      if (
+        !edits.length ||
+        document.version !== version ||
+        editor !== window.activeTextEditor
+      )
+        return;
+      await editor.edit((builder) => {
+        for (const edit of edits) builder.replace(edit.range, edit.newText);
+      });
+    } catch (error) {
+      this.loggingService.logError("Error formatting Git change", error);
+      void window.showWarningMessage(
+        "Could not format the current Git change. See the Prettier output for details.",
+      );
+    }
+  };
 
   public forceFormatDocument = async () => {
     try {
@@ -701,8 +769,8 @@ export default class PrettierEditService implements Disposable {
 
     let rangeFormattingOptions: RangeFormattingOptions | undefined;
     if (
-      extensionFormattingOptions.rangeEnd &&
-      extensionFormattingOptions.rangeStart
+      extensionFormattingOptions.rangeEnd !== undefined &&
+      extensionFormattingOptions.rangeStart !== undefined
     ) {
       rangeFormattingOptions = {
         rangeEnd: extensionFormattingOptions.rangeEnd,
