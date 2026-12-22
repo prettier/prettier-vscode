@@ -10,6 +10,52 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Check if a formatter is registered that would change the document
+ */
+async function hasFormattingEdits(uri: vscode.Uri) {
+  const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>(
+    "vscode.executeFormatDocumentProvider",
+    uri,
+    {},
+  );
+  return Boolean(edits?.length);
+}
+
+/**
+ * Type `text` into a new file in the given workspace folder and save it, so that
+ * the codeActionsOnSave settings of that folder apply.
+ * @returns the text of the document after saving
+ */
+async function typeAndSave(workspaceFolderName: string, text: string) {
+  const base = getWorkspaceFolderUri(workspaceFolderName);
+  const uri = vscode.Uri.joinPath(base, "save.js");
+  await vscode.workspace.fs.writeFile(uri, new Uint8Array());
+  try {
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(doc);
+
+    // Retry until something changed the text on save, because VS Code may not
+    // run code actions and formatters yet when the first test starts
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await editor.edit((edit) =>
+        edit.replace(new vscode.Range(0, 0, doc.lineCount, 0), text),
+      );
+      if (await hasFormattingEdits(uri)) {
+        await doc.save();
+        if (doc.getText() !== text) {
+          break;
+        }
+      }
+      await delay(500);
+    }
+    return doc.getText();
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await vscode.workspace.fs.delete(uri);
+  }
+}
+
 describe("Test Prettier Code Actions", () => {
   const unformattedCode = `const  x   =  {  a: 1, b: 2  }`;
 
@@ -154,6 +200,80 @@ describe("Test Prettier Code Actions", () => {
     assert.ok(
       prettierAction,
       "Prettier code action should be available when source.fixAll.prettier is explicitly enabled",
+    );
+  });
+
+  it("does not conflict with other source.fixAll actions on save", async function () {
+    this.timeout(20000);
+
+    // Like ESLint's no-multiple-empty-lines, remove the second empty line
+    const fixAll = vscode.languages.registerCodeActionsProvider(
+      { language: "javascript" },
+      {
+        provideCodeActions(document) {
+          if (!document.getText().includes("\n\n\n")) {
+            return [];
+          }
+          const action = new vscode.CodeAction(
+            "Fix all",
+            vscode.CodeActionKind.SourceFixAll.append("test"),
+          );
+          action.edit = new vscode.WorkspaceEdit();
+          action.edit.delete(document.uri, new vscode.Range(1, 0, 2, 0));
+          return [action];
+        },
+      },
+      {
+        providedCodeActionKinds: [
+          vscode.CodeActionKind.SourceFixAll.append("test"),
+        ],
+      },
+    );
+
+    try {
+      // The 'workspace-fix-all' folder enables source.fixAll and formatOnSave
+      const actual = await typeAndSave(
+        "workspace-fix-all",
+        "const a = 1;\n\n\nconst b = 2;\nconst  c  =  3;\n",
+      );
+      assert.equal(actual, "const a = 1;\n\nconst b = 2;\nconst c = 3;\n");
+    } finally {
+      fixAll.dispose();
+    }
+  });
+
+  it("formats on save when source.fixAll.prettier is enabled", async function () {
+    this.timeout(20000);
+
+    // The 'workspace-explicit-prettier' folder does not enable formatOnSave
+    const actual = await typeAndSave(
+      "workspace-explicit-prettier",
+      unformattedCode,
+    );
+    assert.equal(actual, "const x = { a: 1, b: 2 };\n");
+  });
+
+  it("provides code action when source.fixAll is requested manually", async () => {
+    const doc = await vscode.workspace.openTextDocument({
+      content: unformattedCode,
+      language: "javascript",
+    });
+    await vscode.window.showTextDocument(doc);
+
+    const codeActions = await vscode.commands.executeCommand<
+      vscode.CodeAction[]
+    >(
+      "vscode.executeCodeActionProvider",
+      doc.uri,
+      new vscode.Range(0, 0, doc.lineCount, 0),
+      vscode.CodeActionKind.SourceFixAll.value,
+    );
+
+    assert.ok(
+      codeActions?.some(
+        (action) => action.kind?.value === "source.fixAll.prettier",
+      ),
+      "Prettier code action should be available when source.fixAll is requested manually",
     );
   });
 });

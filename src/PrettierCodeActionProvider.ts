@@ -4,6 +4,7 @@ import {
   CodeActionContext,
   CodeActionKind,
   CodeActionProvider,
+  CodeActionTriggerKind,
   Range,
   TextDocument,
   TextEdit,
@@ -13,15 +14,14 @@ import {
 import { ExtensionFormattingOptions } from "./types.js";
 
 const EXTENSION_ID = "esbenp.prettier-vscode";
+const PRETTIER_FIX_ALL = CodeActionKind.SourceFixAll.append("prettier");
 
 /**
  * Provides code actions for formatting with Prettier.
  * This enables using Prettier with codeActionsOnSave.
  */
 export class PrettierCodeActionProvider implements CodeActionProvider {
-  public static readonly providedCodeActionKinds = [
-    CodeActionKind.SourceFixAll.append("prettier"),
-  ];
+  public static readonly providedCodeActionKinds = [PRETTIER_FIX_ALL];
 
   constructor(
     private provideEdits: (
@@ -73,13 +73,25 @@ export class PrettierCodeActionProvider implements CodeActionProvider {
 
   public async provideCodeActions(
     document: TextDocument,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     range: Range,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     context: CodeActionContext,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     token: CancellationToken,
   ): Promise<CodeAction[]> {
+    // On save, VS Code collects the actions of all extensions that match the
+    // requested kind before it applies any of them. For a broad kind such as
+    // source.fixAll, the edits of Prettier and e.g. ESLint are then computed from
+    // the same text and applied one after the other, which can delete code.
+    // Kinds that are requested separately are safe, so only run for our own kind.
+    // See: https://github.com/prettier/prettier-vscode/issues/3931
+    if (
+      context.triggerKind === CodeActionTriggerKind.Automatic &&
+      context.only &&
+      !PRETTIER_FIX_ALL.contains(context.only)
+    ) {
+      return [];
+    }
+
     // Only provide code actions if explicitly enabled or if Prettier is the default formatter
     if (!this.shouldProvideCodeActions(document)) {
       return [];
@@ -93,10 +105,7 @@ export class PrettierCodeActionProvider implements CodeActionProvider {
       return [];
     }
 
-    const action = new CodeAction(
-      "Format with Prettier",
-      CodeActionKind.SourceFixAll.append("prettier"),
-    );
+    const action = new CodeAction("Format with Prettier", PRETTIER_FIX_ALL);
     const workspaceEdit = new WorkspaceEdit();
     workspaceEdit.set(document.uri, edits);
     action.edit = workspaceEdit;
