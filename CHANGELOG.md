@@ -6,6 +6,8 @@ All notable changes to the "prettier-vscode" extension will be documented in thi
 
 ## [Unreleased]
 
+- Fixed code being deleted on save when `editor.codeActionsOnSave` contains `source.fixAll` and another extension such as ESLint also provides fixes (#3931). Prettier no longer runs on save for the generic `source.fixAll` kind, only for `source.fixAll.prettier`. To format on save, replace `source.fixAll` with `source.fixAll.prettier` (and e.g. `source.fixAll.eslint`), or enable `editor.formatOnSave` with Prettier as the default formatter.
+
 ## [12.4.0]
 
 - **Security**: Fixed config resolution in untrusted workspaces to prevent JavaScript config files (`.prettierrc.js`, `prettier.config.js`, etc.) from being executed. Previously, even when workspace trust was enforced for module resolution, Prettier's config resolution could still `require()`/`import()` JS config files, allowing arbitrary code execution. Reported by Hector Ruiz Ruiz.

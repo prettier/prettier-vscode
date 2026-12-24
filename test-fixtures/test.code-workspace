@@ -71,6 +71,9 @@
     },
     {
       "path": "workspace-explicit-prettier"
+    },
+    {
+      "path": "workspace-fix-all"
     }
   ],
   "settings": {
