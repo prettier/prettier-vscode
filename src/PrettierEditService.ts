@@ -1,8 +1,10 @@
 import * as path from "path";
 import { pathToFileURL } from "url";
+import { diffLines } from "diff";
 import {
   Disposable,
   DocumentFilter,
+  EndOfLine,
   languages,
   Range,
   TextDocument,
@@ -200,15 +202,10 @@ export default class PrettierEditService implements Disposable {
         this.loggingService.logInfo("Document is already formatted.");
         return;
       }
-      if (edits.length > 1) {
-        this.loggingService.logWarning(
-          `Unexpected multiple edits (${edits.length}), expected 0 or 1`,
-        );
-        return;
-      }
-
       await editor.edit((editBuilder) => {
-        editBuilder.replace(edits[0].range, edits[0].newText);
+        for (const edit of edits) {
+          editBuilder.replace(edit.range, edit.newText);
+        }
       });
     } catch (e) {
       this.loggingService.logError("Error formatting document", e);
@@ -463,26 +460,22 @@ export default class PrettierEditService implements Disposable {
     }
     const duration = new Date().getTime() - startTime;
     this.loggingService.logInfo(`Formatting completed in ${duration}ms.`);
-    const edit = this.minimalEdit(document, result);
-    if (!edit) {
+    const edits = this.minimalEdits(document, result);
+    if (!edits.length) {
       // Document is already formatted, no changes needed
       this.loggingService.logDebug(
         "Document is already formatted, no changes needed.",
       );
-      return [];
     }
-    return [edit];
+    return edits;
   };
 
-  private minimalEdit(
-    document: TextDocument,
-    string1: string,
-  ): TextEdit | null {
+  private minimalEdits(document: TextDocument, string1: string): TextEdit[] {
     const string0 = document.getText();
 
     // Quick check: if strings are identical, no edit needed
     if (string0 === string1) {
-      return null;
+      return [];
     }
 
     // length of common prefix
@@ -504,10 +497,64 @@ export default class PrettierEditService implements Disposable {
       ++j;
     }
     const newText = string1.substring(i, string1.length - j);
+    // VS Code skips its character diff when either side of an edit exceeds
+    // 100,000 characters. Split distant changes to preserve markers between them.
+    if (Math.max(string0.length - i - j, newText.length) > 100_000) {
+      const edits = this.lineEdits(document, string0, string1);
+      if (edits) {
+        return edits;
+      }
+    }
+
     const pos0 = document.positionAt(i);
     const pos1 = document.positionAt(string0.length - j);
+    return [TextEdit.replace(new Range(pos0, pos1), newText)];
+  }
 
-    return TextEdit.replace(new Range(pos0, pos1), newText);
+  private lineEdits(
+    document: TextDocument,
+    original: string,
+    formatted: string,
+  ): TextEdit[] | undefined {
+    // VS Code normalizes inserted text to the document's line endings.
+    const eol = document.eol === EndOfLine.CRLF ? "\r\n" : "\n";
+    const changes = diffLines(original, formatted.replace(/\r\n?|\n/g, eol), {
+      // Fall back to the original edit for an expensive full rewrite.
+      maxEditLength: 1000,
+    });
+    if (!changes) {
+      return;
+    }
+
+    const edits: TextEdit[] = [];
+    let start = 0;
+    let end = 0;
+    let replacement = "";
+    // Combine adjacent deletions and insertions into one replacement.
+    const flush = () => {
+      if (end !== start || replacement) {
+        const range = new Range(
+          document.positionAt(start),
+          document.positionAt(end),
+        );
+        edits.push(TextEdit.replace(range, replacement));
+        replacement = "";
+      }
+    };
+
+    for (const change of changes) {
+      if (change.added) {
+        replacement += change.value;
+      } else if (change.removed) {
+        end += change.value.length;
+      } else {
+        flush();
+        end += change.value.length;
+        start = end;
+      }
+    }
+    flush();
+    return edits;
   }
 
   /**

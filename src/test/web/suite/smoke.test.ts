@@ -63,4 +63,64 @@ suite("Web Extension Smoke Tests", function () {
       "Document should be formatted",
     );
   });
+
+  // A single replacement spanning more than 100,000 characters bypasses
+  // VS Code's finer-grained diff and moves markers to the end of the edit.
+  const middle = "const text = `" + "unchanged line\n".repeat(7000) + "`;\n";
+
+  for (const eol of ["\n", "\r\n"]) {
+    test(`Formatting preserves the cursor between distant changes (${eol === "\n" ? "LF" : "CRLF"})`, async () => {
+      const doc = await vscode.workspace.openTextDocument({
+        language: "javascript",
+        content: ("const a=1;\n" + middle + "const b=2;\n").replaceAll(
+          "\n",
+          eol,
+        ),
+      });
+      const editor = await vscode.window.showTextDocument(doc);
+      const cursor = new vscode.Position(3500, 4);
+      editor.selection = new vscode.Selection(cursor, cursor);
+
+      const edits = await vscode.commands.executeCommand<vscode.TextEdit[]>(
+        "vscode.executeFormatDocumentProvider",
+        doc.uri,
+        { tabSize: 2, insertSpaces: true },
+      );
+      const changes = new vscode.WorkspaceEdit();
+      changes.set(doc.uri, edits);
+      await vscode.workspace.applyEdit(changes);
+
+      ok(
+        doc.getText() ===
+          ("const a = 1;\n" + middle + "const b = 2;\n").replaceAll("\n", eol),
+        "Incorrect formatting",
+      );
+      ok(
+        editor.selection.active.isEqual(cursor),
+        "Formatting moved the cursor",
+      );
+    });
+  }
+
+  test("Forced formatting applies all edits even when lines are inserted", async () => {
+    const doc = await vscode.workspace.openTextDocument({
+      language: "javascript",
+      content: "const a=1;const b=2;\n" + middle + "const c=3;\n",
+    });
+    const editor = await vscode.window.showTextDocument(doc);
+    const cursor = new vscode.Position(3500, 4);
+    editor.selection = new vscode.Selection(cursor, cursor);
+
+    await vscode.commands.executeCommand("prettier.forceFormatDocument");
+
+    ok(
+      doc.getText() ===
+        "const a = 1;\nconst b = 2;\n" + middle + "const c = 3;\n",
+      "Missing edits",
+    );
+    ok(
+      editor.selection.active.isEqual(cursor.translate(1)),
+      "Cursor lost its line",
+    );
+  });
 });
